@@ -1,0 +1,79 @@
+syntax = "proto3";
+
+package asoc.plugin.v1;
+
+// The process serves plaintext gRPC on the Unix socket in ASOC_PLUGIN_SOCKET.
+// Each serialized protobuf message is limited to 1 MiB, excluding gRPC framing.
+service Plugin {
+  // The host checks all three identity fields before sending configuration.
+  rpc Handshake(HandshakeRequest) returns (HandshakeResponse);
+  // Configure once per process. Return success only when it can serve queries.
+  rpc Configure(ConfigureRequest) returns (ConfigureResponse);
+  // Supported only when Handshake reports hot_reload. Replace all settings for
+  // the configured connection atomically before replying. INVALID_ARGUMENT
+  // leaves settings unchanged. A higher accepted sequence supersedes older
+  // requests, including when the higher request restores previous settings.
+  rpc Reconfigure(ConfigureRequest) returns (ConfigureResponse);
+  // Used when the manifest opts in. Return constraints for the current settings
+  // mode, not setting values. The host applies these in addition to the manifest schema.
+  rpc SettingsSchema(SettingsSchemaRequest) returns (SettingsSchemaResponse);
+  rpc Health(HealthRequest) returns (HealthResponse);
+  rpc Query(QueryRequest) returns (QueryResponse);
+}
+
+// Optional service declared by object_store in the package manifest.
+// Binary transfers use the same per-message limit as Plugin. Writes never
+// run through the read-only Query API, the history sampler or GraphQL.
+service ObjectStore {
+  rpc Put(BlobPut) returns (BlobInfo);
+  rpc Get(BlobKey) returns (BlobData);
+  rpc Head(BlobKey) returns (BlobInfo);
+  rpc Delete(BlobKey) returns (BlobDeleted);
+}
+
+message BlobKey { string key = 1; }
+message BlobPut { string key = 1; string content_type = 2; bytes data = 3; }
+message BlobInfo { uint64 size = 1; string content_type = 2; }
+message BlobData { bytes data = 1; string content_type = 2; }
+message BlobDeleted { bool deleted = 1; }
+
+message HandshakeRequest {}
+
+message HandshakeResponse {
+  uint32 protocol_version = 1; // Must be 1.
+  string package = 2;
+  string version = 3;
+  bool hot_reload = 4;
+}
+
+message ConfigureRequest {
+  string connection = 1;
+  bytes config_json = 2; // UTF-8 encoded JSON value.
+  // Reconfigure only: greater than zero and any previously applied sequence.
+  uint64 sequence = 3;
+}
+
+message ConfigureResponse {}
+
+message SettingsSchemaRequest {}
+
+message SettingsSchemaResponse {
+  bytes schema_json = 1; // UTF-8 encoded JSON Schema object.
+}
+
+message HealthRequest {}
+
+message HealthResponse {
+  bool ready = 1; // True only when the configured connection can serve queries.
+}
+
+message QueryRequest {
+  string name = 1;
+  string variant = 2;
+  uint32 version = 3;
+  bytes args_json = 4; // UTF-8 encoded JSON object; use {} for no arguments.
+}
+
+message QueryResponse {
+  bytes rows_json = 1; // UTF-8 encoded JSON array of objects; use [] for no rows.
+}

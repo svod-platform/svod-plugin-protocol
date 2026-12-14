@@ -1,0 +1,18 @@
+[package]
+name = "svod-plugin-protocol"
+version = "0.1.0"
+edition = "2024"
+description = "Версионированный контракт gRPC для обмена между хостом и процессом интеграции."
+repository = "https://github.com/svod-platform/svod-plugin-protocol"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+
+[dependencies]
+prost = "0.14"
+tonic = "0.14"
+tonic-prost = "0.14"
+
+[build-dependencies]
+tonic-prost-build = "0.14"
