@@ -1,8 +1,8 @@
 syntax = "proto3";
 
-package asoc.plugin.v2;
+package svod.plugin.v3;
 
-// The process serves plaintext gRPC on the Unix socket in ASOC_PLUGIN_SOCKET.
+// The plugin serves plaintext gRPC on the Unix socket supplied by the host.
 // Each serialized protobuf message is limited to 1 MiB, excluding gRPC framing.
 service Plugin {
   // The host checks all three identity fields before sending configuration.
@@ -62,10 +62,12 @@ message BlobDeleted { bool deleted = 1; }
 message HandshakeRequest {}
 
 message HandshakeResponse {
-  uint32 protocol_version = 1; // Must be 1.
+  uint32 protocol_version = 1; // Must be 2.
   string package = 2;
   string version = 3;
   bool hot_reload = 4;
+  // Self-contained HTML, at most 512 KiB. Omit if the plugin has no UI.
+  optional string embedded_ui = 5;
 }
 
 message ConfigureRequest {
@@ -100,13 +102,51 @@ message QueryResponse {
   bytes rows_json = 1; // UTF-8 encoded JSON array of objects; use [] for no rows.
 }
 
-// Hosted by ASOC on a private socket per process. Each RPC requires the
-// x-asoc-call metadata of an in-flight invocation on that same connection.
+// The host opens a private socket for each plugin process. Each RPC must carry
+// the call token from an active invocation on the same connection.
 service Host {
   rpc Invoke(InvokeRequest) returns (QueryResponse);
+  // Only the active call grants a principal. Connection names in input_json are import aliases.
+  rpc Operation(OperationRequest) returns (DeliveryResult);
+  // Only for an opted-in orchestrator. Scope is read-only and bound to the caller.
+  rpc Workflow(WorkflowRequest) returns (DeliveryResult);
   rpc Store(StoreRequest) returns (StoreResponse);
   rpc Enqueue(SubmitRequest) returns (Receipt);
   rpc Publish(SubmitRequest) returns (Receipt);
+}
+
+message OperationRequest {
+  enum Action {
+    UNSPECIFIED = 0;
+    LIST_PROVIDERS = 1;
+    LIST_OPERATIONS = 2;
+    DESCRIBE = 3;
+    VALIDATE = 4;
+    DRY_RUN = 5;
+    EXECUTE = 6;
+    SUBMIT = 7;
+    GET_RUN = 8;
+    CANCEL = 9;
+  }
+  Action action = 1;
+  bytes input_json = 2;
+}
+
+message WorkflowRequest {
+  enum Action {
+    UNSPECIFIED = 0;
+    SCOPE = 1;
+    DESCRIBE = 2;
+    QUERY = 3;
+    VALIDATE_GRAPHQL = 4;
+    GRAPHQL = 5;
+    CHECK_SINK = 6;
+    WRITE = 7;
+    // Empty SSE refresh hint for the caller or one of their current groups.
+    INVALIDATE = 8;
+  }
+  Action action = 1;
+  bytes input_json = 2;
 }
 
 message InvokeRequest {
@@ -120,13 +160,16 @@ message StoreRequest {
     PUT = 1;
     DELETE = 2;
     LIST = 3;
+    READ_JSON = 4;
+    WRITE_JSON = 5;
   }
   Action action = 1;
   string collection = 2;
   string key = 3;
-  bytes value_json = 4;
+  bytes value_json = 4; // READ_JSON scan filter or WRITE_JSON action array.
   string after = 5;
   uint32 limit = 6;
+  string bucket = 7; // READ_JSON: empty key scans this bucket.
 }
 
 message StoreRecord {
@@ -155,7 +198,7 @@ message Receipt {
 service Handlers {
   // A readiness check with no invocation rights or side effects.
   rpc Describe(DescribeHandlersRequest) returns (HandlerList);
-  // Requires the x-asoc-call metadata for this delivery.
+  // Send the call token issued for this delivery in the RPC metadata.
   rpc Handle(Delivery) returns (DeliveryResult);
 }
 

@@ -1,33 +1,37 @@
 # svod-plugin-protocol
 
-Версионированный контракт gRPC для обмена между хостом и процессом интеграции.
+Versioned gRPC contract for communication between the host and the integration process.
 
-Клиент и сервер генерируются через `tonic` из [plugin.proto](proto/asoc/plugin/v2/plugin.proto). Импортируйте типы из `svod_plugin_protocol::v2`. Хост и плагин должны использовать пространство имён `asoc.plugin.v2` и версию `2` в `Handshake`. До отправки настроек хост сверяет версию протокола, пакет и версию поставки. Ограничение на сообщение: 1 МиБ. Сервис `ObjectStore` добавляет операции Put, Get, Head и Delete для пакетов с `object_store: true`.
+The client and server are generated with `tonic` from [plugin.proto](proto/svod/plugin/v3/plugin.proto). Import types from `svod_plugin_protocol::v3`. The host and plugin must use the `svod.plugin.v3` namespace and version `3` in `Handshake`. Before sending settings, the host checks the protocol version, package, and release version. Message limit: 1 MiB. The `ObjectStore` service adds Put, Get, Head, and Delete operations for packages with `object_store: true`.
 
-Сервис `QueryBatch` доступен для пакетов с `query_batch: true` в манифесте. Хост передаёт до 16 наборов аргументов одного варианта. Сервис возвращает в потоке ровно один результат на каждый набор, в порядке запроса. Для отсутствующих строк верните `rows_json` с `[]`, для ошибки одного набора верните `failed: true`. На каждый элемент потока действует предел 1 МиБ. Объявление сервиса не меняет `Plugin/Query`, `Handshake` и версию протокола.
+The `QueryBatch` service is available for packages with `query_batch: true` in the manifest. The host passes up to 16 argument sets for one variant. The service returns exactly one result per set in the stream, in request order. For missing rows, return `rows_json` with `[]`; for an error on one set, return `failed: true`. The limit per stream item is 1 MiB. Declaring the service does not change `Plugin/Query`, `Handshake`, or the protocol version.
 
-## Вызовы в сторону хоста
+`Handshake` may include `embedded_ui`, a nonblank UTF-8 HTML document of at most 512 KiB. Omit the field for plugins without a UI. The host checks it before sending settings and keeps it with that connection's process. It does not load UI from the package filesystem.
 
-Для плагинов с обратными вызовами `Host` слушает отдельный Unix-сокет из `ASOC_HOST_SOCKET`. Хост передаёт `x-asoc-call` в метаданных `Handle`, а при выдаче прав обратного вызова также в `Query` и `QueryMany`. Скопируйте значение в метаданные обратного RPC на том же подключении. После ответа, отмены или таймаута исходного RPC хост перестаёт принимать новые обращения с этим значением. Не сохраняйте его в журнале или в задании. Плагину, который только отвечает на запросы, обратный сокет и токен не нужны.
+## Calls to the host
 
-- `Invoke` принимает подключение и `QueryRequest`. Хост сверяет `services.consumes` и права пользователя на целевой ресурс. Ответ тот же, что у `Plugin/Query`.
-- `Store` работает только с коллекциями установки. `GET` возвращает одну запись либо пустой список. `LIST` возвращает записи по возрастанию ключа; для продолжения передайте `next_after` как `after`. Пустой `next_after` означает конец. `PUT` заменяет значение целиком, `DELETE` удаляет по ключу.
-- Для `Enqueue` передайте имя задания и JSON, оставив `version` и `idempotency_key` незаданными. `Publish` принимает только события из `events.publishes`: передайте тип в `name`, положительную версию в `version` и ключ повтора в `idempotency_key`. `Receipt.id` подтверждает приём, а не завершение обработчика.
+For plugins with callbacks, `Host` listens on a separate Unix socket specified by `SVOD_HOST_SOCKET`. The host passes `x-svod-call` in the `Handle` metadata, and also in `Query` and `QueryMany` when granting callback permissions. Copy the value into the metadata of the callback RPC on the same connection. After the original RPC responds, is cancelled, or times out, the host stops accepting new calls with this value. Do not store it in logs or in a job. A plugin that only responds to requests does not need the callback socket or token.
 
-Плагин с командами, заданиями или подписками обслуживает `Handlers` на своём обычном сокете. При запуске хост сверяет манифест с ответом `Handlers/Describe`. В `HandlerList.topics` укажите имена обработчиков из `events.subscribes`. Вызов `Describe` не даёт прав обратного вызова.
+- `Invoke` takes an import alias and a `QueryRequest`. The host resolves the binding, checks the query export and intersects the service's grants with the caller's. Existing fixed `services.consumes` calls remain user-scoped. The response is the same as for `Plugin/Query`.
+- `Operation` uses the same invocation token. `LIST_PROVIDERS` and `LIST_OPERATIONS` accept `{}`. `DESCRIBE` takes `connection` (alias), `name` and `version`; `VALIDATE` adds `payload`. `DRY_RUN`, `EXECUTE` and `SUBMIT` also take `idempotency_key`. `GET_RUN` and `CANCEL` accept an `id` returned by `SUBMIT`. Read-only handlers cannot issue writes. The host rejects undeclared imports, changed revisions and operations that require human confirmation. The response in `DeliveryResult.result_json` is JSON. Recompile custom Rust implementations of `Host` with the new `operation` method. Rebuild binaries that use the v2 service names before upgrading the host.
+- `Workflow` is available only when `services.workflow: true`. `SCOPE` returns opaque `owner` and `access` values for the current call. The user's command also allows `DESCRIBE`, `QUERY`, `VALIDATE_GRAPHQL`, `GRAPHQL`, `CHECK_SINK` and `WRITE`. `input_json` contains one object; `DeliveryResult.result_json` contains the response. When writing, pass the returned `access` along with `connection`, `command`, `payload`. The host revalidates the context. Servers that manually implement the Rust `Host` trait need to add the `workflow` method; existing gRPC clients are not required to call it.
+- `Store` works only with installation collections. `GET` returns one record or an empty list. `LIST` returns records in ascending key order; to continue, pass `next_after` as `after`. An empty `next_after` means the end. `PUT` replaces the entire value; `DELETE` removes the record by key.
+- For `Enqueue`, pass the job name and JSON, leaving `version` and `idempotency_key` unset. `Publish` accepts only events from `events.publishes`: pass the type in `name`, a positive version in `version`, and the retry key in `idempotency_key`. `Receipt.id` confirms receipt, not handler completion.
 
-В `Handlers/Handle` поле `Delivery.kind` отличает `COMMAND`, `JOB` и `EVENT`, а `Delivery.name` указывает обработчик. У `EVENT` обязательны непустой `topic` и положительная `version`. Поле `depth` равно нулю для исходной публикации и увеличивается в цепочке событий. При повторной доставке `Delivery.id` сохраняется. Ответ `DeliveryResult.result_json` должен содержать JSON, например `null`. `Query` и `QueryMany` не могут ставить задания, публиковать события или изменять коллекции.
+A plugin with commands, jobs, or subscriptions serves `Handlers` on its regular socket. At startup, the host checks the manifest against the response from `Handlers/Describe`. In `HandlerList.topics`, specify the handler names from `events.subscribes`. Calling `Describe` does not grant callback permissions.
 
-## Сборка
+In `Handlers/Handle`, the `Delivery.kind` field distinguishes `COMMAND`, `JOB`, and `EVENT`, while `Delivery.name` identifies the handler. For `EVENT`, `topic` must be non-empty and `version` positive. `depth` is zero for the original publication and increases along the event chain. On redelivery, `Delivery.id` remains unchanged. `DeliveryResult.result_json` must contain JSON, for example `null`. `Query` and `QueryMany` cannot enqueue jobs, publish events, or modify collections.
 
-Rust stable, редакция 2024, `protoc`.
+## Build
+
+Rust stable, edition 2024, `protoc`.
 
 ```sh
 cargo test --locked
 ```
 
-Подключение в продукте из соседнего каталога:
+Integration in the application from the sibling directory:
 
 ```toml
-svod-plugin-protocol = { version = "0.1", path = "../svod-plugin-protocol" }
+svod-plugin-protocol = { version = "0.2", path = "../svod-plugin-protocol" }
 ```

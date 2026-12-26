@@ -1,8 +1,9 @@
 [package]
 name = "svod-plugin-protocol"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
-description = "Версионированный контракт gRPC для обмена между хостом и процессом интеграции."
+description = "Versioned gRPC contract for communication between the host and integration process."
+license = "Apache-2.0"
 repository = "https://github.com/svod-platform/svod-plugin-protocol"
 
 [lints.clippy]
@@ -11,6 +12,8 @@ expect_used = "deny"
 
 [dependencies]
 prost = "0.14"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 tonic = "0.14"
 tonic-prost = "0.14"
 
