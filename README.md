@@ -35,3 +35,9 @@ Integration in the application from the sibling directory:
 ```toml
 svod-plugin-protocol = { version = "0.2", path = "../svod-plugin-protocol" }
 ```
+
+## License
+
+Licensed under the [Apache License 2.0](LICENSE). See [NOTICE](NOTICE) for attribution.
+
+Applications built on SVOD may optionally include the attribution **Powered by SVOD**.
